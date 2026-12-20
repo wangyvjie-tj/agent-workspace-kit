@@ -19,15 +19,17 @@ python -I -B agent-kit.py doctor
 | running | 匹配到进程名称 | 模型可用、已重载规则 |
 | IDE | 找到受支持的编辑器集成入口 | 有独立桌面应用 |
 
-可探测 Codex、Claude、Kimi、OpenCode、DSH、Gemini、Copilot、Cursor、Windsurf、Cline、OpenClaw 和 Qwen。后七类仅做发现。任意便携安装、WSL、容器、远程机器、浏览器内助手及其他用户的配置可能遗漏。Windows 以外主要检查配置目录和 PATH。
+可探测 Codex、Claude、Kimi、OpenCode、DSH、Gemini、Copilot、Cursor、Windsurf、Cline、OpenClaw、Qwen 和 ZCode。后八类仅做发现。ZCode 读取 `ZCODE_HOME` 或 `~/.zcode` 的目录存在信息，不同步其配置。任意便携安装、WSL、容器、远程机器、浏览器内助手及其他用户的配置可能遗漏。Windows 以外主要检查配置目录和 PATH。
 
 | 可同步的标识 | 优先检查 | 规则入口 |
 | --- | --- | --- |
-| codex | CODEX_HOME 或 ~/.codex | AGENTS.md |
+| codex | CODEX_HOME 或 ~/.codex | 非空的 AGENTS.override.md 优先，否则使用 AGENTS.md |
 | claude | CLAUDE_CONFIG_DIR 或 ~/.claude | CLAUDE.md |
 | kimi | KIMI_CODE_HOME 或 ~/.kimi-code | AGENTS.md |
 | opencode | OPENCODE_CONFIG_DIR、XDG_CONFIG_HOME 或 ~/.config/opencode | AGENTS.md，见下文 |
 | dsh | DSH_HOME 或 ~/.dsh | AGENTS.md |
+
+Codex 的选择顺序参考 [官方说明](https://developers.openai.com/codex/guides/agents-md/)。覆盖文件不可安全读取时，先在 `discover` 中查看错误。选中该目标时工具会停止，避免把规则写到不会生效的位置。
 
 默认使用配置目录的 skills 子目录。已存在的配置根联接解析到真实位置。OpenCode 可识别配置中配对的绝对路径，要求 instructions 指向工作区 AGENTS.md，skills 包含同一根下的 .opencode/skills。仅读取能按标准 JSON 解析的配置，带注释的 JSONC 可能回退到默认位置。**应用前逐项核对目标，路径不对就停下。**
 
@@ -44,12 +46,32 @@ python -I -B agent-kit.py init "D:\Agents\Demo" --apply
 
 ## 3. 选择技能来源并预演
 
-在五套环境都存在时，可以这样用。若只安装两套，删去其他标识。
+### 只同步公共约定
+
+```powershell
+python -I -B agent-kit.py sync --targets codex claude
+```
+
+不加 `--source` 就不会从任何客户端复制其他技能。可以直接在已有配置根目录上预演，即使目标还没有 `skills` 目录。应用时加 `--apply --backup` 和新的备份目录。复验时也省略 `--source`。规则鼓励有收益时按需并行，所有层级合计最多同时运行 128 个子代理，服从更低的实际限制。它不会调整宿主进程数或权限。
+
+### 从指定来源补缺
+
+指定 `--source` 表示同意将该来源的所有合格技能纳入预演。以下命令展示五套环境的全量比较和预演。若只安装两套，删去其他标识。
 
 ```powershell
 python -I -B agent-kit.py doctor --source claude --targets codex claude kimi opencode dsh
 python -I -B agent-kit.py sync --source claude --targets codex claude kimi opencode dsh
 ```
+
+有私人技能时，给 `doctor`、`sync` 和 `verify` 加相同的 `--exclude-skill` 参数。例如：
+
+```powershell
+python -I -B agent-kit.py sync --source claude --targets codex --exclude-skill local-notes --exclude-skill personal-drafts
+```
+
+- 用真实的顶层目录名，不区分大小写，不接受路径和通配符。两个受管入口必须保留。指定来源后，排除名在来源中找不到时会停止，避免拼写错误导致误复制。
+- 排除项不计入清单、缺项和新增计划。目标已有的副本保留。两个 skill-creator 别名一并排除。参数只对当前命令生效，不写入本地配置。终端历史可能记录命令，分享前请脱敏。
+- 排除只作用于技能目录，不会过滤其他文件内的引用。单独的 `migrate` 和项目检查 `agent.py` 不使用这组参数。复验清单仍检查清单中的全部文件。
 
 确认来源可信，检查技能的脚本、许可、内嵌路径及依赖。技能会影响助手后续行为。同步时请暂停其他配置编辑，尤其是会改写全局规则的工具。
 
@@ -61,7 +83,7 @@ python -I -B agent-kit.py sync --source claude --targets codex claude kimi openc
 
 ## 4. 写入与复验
 
-下方备份路径必须是从未使用过的新目录，且位于受管目录之外。重复执行需换一个新名称。
+以下沿用五助手全量预演。如果预演时省略了 `--source` 或添加了排除项，应用、复验和再次预演时保持一致。下方备份路径必须是从未使用过的新目录，且位于受管目录之外。重复执行需换一个新名称。
 
 ```powershell
 python -I -B agent-kit.py sync --source claude --targets codex claude kimi opencode dsh --apply --backup "D:\AgentBackups\run-01"

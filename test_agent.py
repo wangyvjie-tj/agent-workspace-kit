@@ -62,6 +62,7 @@ class ReviewTests(unittest.TestCase):
         result = self.run_cli("--brief", "--allow", "docs", "--allow", "src")
         self.assertEqual(result.returncode, 0)
         self.assertIn("docs", result.stdout)
+        self.assertIn("128", result.stdout)
         self.assertIn("src", result.stdout)
 
     def test_hardlink(self):

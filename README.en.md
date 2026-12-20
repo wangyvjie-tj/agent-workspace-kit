@@ -14,15 +14,23 @@ Discover local AI tools, share rules and missing skills across assistants, and c
 
 In one Windows run, Codex, Claude Code, Kimi Code, OpenCode and DSH NEXT went from 58, 58, 58, 6 and 57 top-level skill entries to 59 each. The manifest check verified 15,281 file writes and the next preview found zero changes. These counts measure files on disk. Confirm actual loading in a fresh client session.
 
+## Parallel work
+
+The shared instructions encourage delegation when independent tasks benefit from it. Across the entire task, run at most **128 subagents concurrently** and respect any lower user or host limit. All subagents inherit the original scope. The lead integrates and verifies their work. This policy does not change host settings, enable persistent sessions or launch workers by itself.
+
 ## Discover installed assistants
 
 Run `python -I -B agent-kit.py discover` and `python -I -B agent-kit.py doctor` with Python 3.12+. These commands are read-only. A config directory alone does not prove installation. Windows includes process names, Start menu and uninstall entries. Other platforms rely mainly on known paths and PATH.
 
-Preview with `python -I -B agent-kit.py sync --source claude --targets codex claude`. Review the resolved paths and trust the skill source before applying. Sync manages one shared rules section and two skill entries, preserving other same-name skills. The five write adapters cover Codex, Claude, Kimi, OpenCode and DSH. See [multi-agent management](FLEET.md) for explicit writes, backups, verification and recovery. No services are restarted.
+Start with `python -I -B agent-kit.py sync --targets codex claude`. This previews the common rule block and the two bundled workflow entries only. The kit does not bundle a personal skill library. Existing versions of the two entries are backed up before replacement on apply.
+
+To also copy missing skills, specify a trusted source. For example, `python -I -B agent-kit.py sync --source claude --targets codex --exclude-skill local-notes` skips one top-level skill. Substitute a real directory name. Repeat the flag for each exclusion and use the same options for preview, apply, doctor and verify. With a source, a missing exclusion stops the command. Omitting the flag includes all eligible source skills. Exclusions leave existing copies intact.
+
+ZCode supports discovery only. Codex prefers a nonempty `AGENTS.override.md` under its configured home. Review the resolved paths and trust the skill source before applying. Sync manages one shared rules section and two skill entries, preserving other same-name skills. The five write adapters cover Codex, Claude, Kimi, OpenCode and DSH. See [multi-agent management](FLEET.md) for explicit writes, backups, verification and recovery. No services are restarted.
 
 ## Copy this into any chat
 
-> Check which skills and tools are available in this session. Use find-skills for local discovery if available. Otherwise use the platform's own list and state any limits. Decide what to run, what to consult and what to leave unused. Read the existing work and its tests or sources. In one sentence, explain the intended improvement and what you will preserve. Only change the agreed scope. Ask before deleting, installing, sending data or expanding access. Finish with actual changes, evidence, unverified items and recovery steps.
+> Check which skills and tools are available in this session. Use find-skills for local discovery if available. Otherwise use the platform's own list and state any limits. Decide what to run, what to consult and what to leave unused. Read the existing work and its tests or sources. In one sentence, explain the intended improvement and what you will preserve. Delegate independent work when useful and allowed, with at most 128 concurrent subagents across all levels. Respect lower limits, keep permissions unchanged, and integrate and verify the results. Only change the agreed scope. Ask before deleting, installing, sending data or expanding access. Finish with actual changes, evidence, unverified items and recovery steps.
 >
 > Task: …  
 > Allowed changes: …  

@@ -13,3 +13,10 @@ backups/
 tmp/
 config.toml
 mcp.json
+
+# Keep local assistant data out of the public kit.
+skills/
+.agents/
+.zcode/
+*.dpapi
+provider_config.json

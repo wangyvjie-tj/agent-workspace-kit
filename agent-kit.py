@@ -31,6 +31,7 @@ CLIENTS = {
     "cline": ("CLINE_HOME", ".cline", "cline"),
     "openclaw": ("OPENCLAW_HOME", ".openclaw", "openclaw"),
     "qwen": ("QWEN_HOME", ".qwen", "qwen"),
+    "zcode": ("ZCODE_HOME", ".zcode", "zcode"),
 }
 SUPPORTED = {"codex", "claude", "kimi", "opencode", "dsh"}
 
@@ -59,6 +60,11 @@ def paths(name, d):
     d = d.resolve()
     rule = d / ("CLAUDE.md" if name == "claude" else "AGENTS.md")
     skills = d / "skills"
+    if name == "codex":
+        override = d / "AGENTS.override.md"
+        safe(override)
+        if override.exists() and override.read_text("utf-8-sig").strip():
+            rule = override
     if name == "opencode":
         # Accept a configured workspace only if the two explicit paths agree.
         for conf in (d / "opencode.jsonc", d / "opencode.json"):
@@ -79,6 +85,17 @@ def paths(name, d):
                         and sp.as_posix() in (cfg.get("skills") or [])):
                     return rp, sp
     return rule, skills
+
+
+def copilot_ide(env, code):
+    # Locate the optional VS Code shim without running the editor.
+    bins = [Path(code).parent] if code and Path(code).is_absolute() else []
+    for var, suffix in (("ProgramFiles", "Microsoft VS Code/bin"),
+                        ("ProgramFiles(x86)", "Microsoft VS Code/bin"),
+                        ("LOCALAPPDATA", "Programs/Microsoft VS Code/bin")):
+        if env.get(var) and Path(env[var]).is_absolute():
+            bins.append(Path(env[var]) / suffix)
+    return any((folder / "copilot-shim/copilot.exe").is_file() for folder in bins)
 
 
 def discover(env=None, home=None, probe=True):
@@ -102,14 +119,16 @@ def discover(env=None, home=None, probe=True):
         if any(re.fullmatch("(?:" + labels + r")(?:\s+v?\d.*)?", a) for a in apps):
             evidence.append("app")
         if probe and os.name == "nt" and name == "copilot":
-            if any((Path(f"{drive}:/") / sub / "bin/copilot-shim/copilot.exe").is_file()
-                   for drive in ("C", "D") for sub in ("Program Files/Microsoft VS Code",
-                                                        "DpanDownload/Microsoft VS Code")):
+            if copilot_ide(env, shutil.which("code")):
                 evidence.append("IDE")
         if evidence:
             result[name] = {"evidence": evidence, "config": str(d.resolve()) if d.is_dir() else None}
             if d.is_dir() and name in SUPPORTED:
-                rule, skills = paths(name, d)
+                try:
+                    rule, skills = paths(name, d)
+                except (OSError, ValueError) as exc:
+                    result[name]["error"] = type(exc).__name__
+                    continue
                 result[name].update(rule=str(rule), skills=str(skills))
     return result
 
@@ -133,16 +152,37 @@ def safe(p, write=False):
         raise ValueError("Unexpected path resolution")
 
 
-def catalog(folder):
+def exclusions(names):
+    result = set()
+    for name in names:
+        key = canonical(name.casefold())
+        if (not name.strip() or name.startswith(".") or key in ENTRY
+                or any(c in name for c in "\\/:*?[]")):
+            raise ValueError("Exclude a top-level skill name, not a path, pattern or managed entry")
+        result.add(key)
+    return result
+
+
+def catalog(folder, skip=(), *, source=False):
     safe(folder)
     result = {}
+    if not source and not folder.exists():
+        return result
+    seen = set()
     for item in folder.iterdir():
         if item.name.startswith("."):
             continue
         safe(item)
         if item.is_dir() and (item / "SKILL.md").is_file():
-            safe(item / "SKILL.md")
-            result[item.name] = item
+            key = canonical(item.name.casefold())
+            seen.add(key)
+            if key not in skip:
+                safe(item / "SKILL.md")
+                result[item.name] = item
+    if source and not seen:
+        raise ValueError("No skills at source")
+    if source and not seen.issuperset(skip):
+        raise ValueError("Excluded skill not found at source. Check top-level names.")
     return result
 
 
@@ -219,15 +259,14 @@ def migrate(src, dst, items):
     return changes
 
 
-def plan(clients, source):
-    pool = catalog(source)
-    if not pool:
-        raise ValueError("No skills at source")
+def plan(clients, source=None, exclude=()):
+    skip = exclusions(exclude)
+    pool = catalog(source, skip, source=True) if source else {}
     changes = {}
     for rule, folder in clients.values():
         safe(rule, True)
         safe(folder, True)
-        local = catalog(folder)
+        local = catalog(folder, skip) if pool else {}
         names = {canonical(k) for k in local}
         add(changes, rule, managed(rule.read_bytes() if rule.exists() else b""))
         for k, src in pool.items():
@@ -306,13 +345,15 @@ def verify_manifest(backup):
                 raise ValueError("Backup checksum mismatch")
     return len(records)
 
-def doctor(clients, source=None):
-    pool = {canonical(k) for k in catalog(source)} if source else set()
+
+def doctor(clients, source=None, exclude=()):
+    skip = exclusions(exclude)
+    pool = {canonical(k) for k in catalog(source, skip, source=True)} if source else set()
     report = {}
     for name, (rule, folder) in clients.items():
         try:
             safe(rule)
-            skills = catalog(folder)
+            skills = catalog(folder, skip)
             names = {canonical(k) for k in skills}
             core = rule.is_file() and managed(rule.read_bytes()) == rule.read_bytes()
             entries = all(k in skills and (skills[k] / "SKILL.md").read_bytes()
@@ -321,8 +362,9 @@ def doctor(clients, source=None):
                                 has_rule=rule.is_file(),
                                 os_write_hint=all(os.access(p, os.W_OK) for p in
                                                   (folder, rule if rule.exists() else rule.parent)),
-                                top_level_names=sorted(skills) if not pool else None, common_rules=core, entry_skills=entries,
-                                missing=sorted(pool - names), extra=sorted(names - pool) if pool else [],
+                                top_level_names=sorted(skills) if source is None else None,
+                                common_rules=core, entry_skills=entries,
+                                missing=sorted(pool - names), extra=sorted(names - pool) if source else [],
                                 writable_policy="blocked" if folder.drive.upper() == "C:" or
                                 rule.drive.upper() == "C:" else "eligible")
         except (ValueError, OSError) as e:
@@ -339,7 +381,10 @@ def main():
         if name in ("doctor", "verify", "sync"):
             cmd.add_argument("--targets", nargs="+", choices=sorted(SUPPORTED),
                              required=name == "sync")
-            cmd.add_argument("--source", choices=sorted(SUPPORTED), required=name == "sync")
+            cmd.add_argument("--source", choices=sorted(SUPPORTED),
+                             help="also compare or copy missing skills from this client")
+            cmd.add_argument("--exclude-skill", action="append", default=[], metavar="NAME",
+                             help="omit a top-level skill from checks and sync (repeatable)")
         if name == "verify":
             cmd.add_argument("--manifest", type=Path)
             cmd.add_argument("--manifest-only", type=Path, help="verify file hashes without client discovery")
@@ -357,7 +402,7 @@ def main():
             cmd.add_argument("--include", nargs="+", required=True)
     args = cli.parse_args()
     if args.action == "verify" and args.manifest_only:
-        if args.manifest or args.targets or args.source or args.running:
+        if args.manifest or args.targets or args.source or args.running or args.exclude_skill:
             cli.error("--manifest-only cannot be combined with other checks")
         print("Verified manifest entries", verify_manifest(args.manifest_only))
         return 0
@@ -374,6 +419,9 @@ def main():
         if args.action == "discover":
             print(json.dumps(found, ensure_ascii=False, indent=2))
             return 0
+        if any(v.get("error") and (not args.targets or k in args.targets)
+               for k, v in found.items()):
+            raise ValueError("Cannot resolve requested rules safely. Check discover output.")
         clients = {k: (Path(v["rule"]), Path(v["skills"])) for k, v in found.items()
                    if "rule" in v and (not args.targets or k in args.targets)}
         if not clients or set(args.targets or []) - clients.keys():
@@ -384,9 +432,12 @@ def main():
                 raise ValueError("Missing source configuration")
             source = Path(found[args.source]["skills"])
         if args.action in ("doctor", "verify"):
-            report = doctor(clients, source)
+            report = doctor(clients, source, args.exclude_skill)
             for name, status in report.items():
                 status["process_seen"] = "running" in found[name]["evidence"]
+                if args.action == "verify":
+                    status.pop("top_level_names", None)
+                    status.pop("extra", None)
             print(json.dumps(report, ensure_ascii=False, indent=2))
             if args.action == "verify":
                 if args.running and not all(r["process_seen"] for r in report.values()):
@@ -398,9 +449,11 @@ def main():
             return 0
         for name, pair in clients.items():
             print(name, *pair, flush=True)
-        print("Source", source, flush=True)
-        protected = [source] + [folder for _, folder in clients.values()]
-        changes = plan(clients, source)
+        print("Source", source or "built-in rules and entry skills only", flush=True)
+        protected = [folder for _, folder in clients.values()]
+        if source:
+            protected.append(source)
+        changes = plan(clients, source, args.exclude_skill)
     if args.action == "sync":
         for name, (rule, folder) in clients.items():
             print(name, "new skills", sorted({p.relative_to(folder).parts[0] for p, (old, _) in changes.items()

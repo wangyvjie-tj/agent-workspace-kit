@@ -1,4 +1,8 @@
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+import runpy
+from unittest.mock import patch
 import subprocess
 import sys
 import tempfile
@@ -10,6 +14,40 @@ class Commands(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", "-B",
                                str(Path(__file__).with_name("agent-kit.py")), *args],
                               capture_output=True, encoding="utf8")
+
+    def test_sync_then_verify_with_exclusion(self):
+        main = runpy.run_path(str(Path(__file__).with_name("agent-kit.py")))["main"]
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as folder:
+            root = Path(folder)
+            src, dst = root / "from", root / "to"
+            dst.mkdir()
+            for name in ("local-only", "shared"):
+                (src / name).mkdir(parents=True)
+                (src / name / "SKILL.md").write_bytes(b"example")
+            found = {"claude": {"skills": str(src)},
+                     "codex": {"rule": str(dst / "AGENTS.md"), "skills": str(dst / "skills"),
+                               "evidence": ["config"]}}
+
+            def run(action, *args):
+                argv = ["agent-kit.py", action, "--targets", "codex", *args]
+                out = StringIO()
+                with patch.dict(main.__globals__, discover=lambda: found), patch.object(sys, "argv", argv):
+                    with redirect_stdout(out):
+                        self.assertEqual(main(), 0)
+                self.assertNotIn("local-only", out.getvalue())
+                return out.getvalue()
+
+            self.assertIn("Files 3 ", run("sync"))
+            self.assertFalse((dst / "skills").exists())
+            opts = ["--source", "claude", "--exclude-skill", "local-only"]
+            backup = str(root / "backup")
+            run("sync", *opts, "--apply", "--backup", backup)
+            self.assertFalse((dst / "skills/local-only").exists())
+            self.assertTrue((dst / "skills/shared/SKILL.md").is_file())
+            self.assertNotIn("local-only", (root / "backup/manifest.json").read_text("utf8"))
+            run("doctor", *opts)
+            run("verify", *opts, "--manifest", backup)
+            self.assertIn("Files 0 ", run("sync", *opts))
 
     def test_migration_standalone(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as folder:

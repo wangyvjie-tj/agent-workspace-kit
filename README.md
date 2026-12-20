@@ -9,11 +9,18 @@
 | 你想知道 | 从这里开始 |
 | --- | --- |
 | 电脑里装了哪些 AI 助手？ | `discover` 汇总安装、进程和配置证据 |
+| 想共用规则，保留各自的私人技能？ | `sync --targets codex claude` 只同步公共约定和两个工作流入口 |
 | 哪个助手缺了常用技能？ | `doctor` 比较清单，`sync` 先预览再补齐 |
 | 助手有没有改到约定范围之外？ | `agent.py --review` 对比前后文件，列出范围外变化 |
 | 只有聊天窗口，没有终端？ | [复制任务模板](PROMPT.md)，先约定范围和验收方法 |
 
 **Python 标准库 · 无需模型 API · 支持无 Git 项目 · 写入需显式确认**
+
+### 按任务需要并行
+
+遇到能独立推进的工作，例如核对文档、检查测试和审查改动，助手可主动分派子代理。整项任务各层合计最多同时运行 **128 个子代理**，平台或用户设定的上限更低时按较低值执行。主代理负责整合与验证，所有子代理沿用原任务权限。简单任务直接完成。
+
+这条约定随 [公共规则](CORE.md)、[工作区模板](RULES.md)、[技能入口](SKILL.md) 和 [提示词](PROMPT.md) 分发。它不会更改宿主并发配置、启用持久模式或自动启动 128 个进程。
 
 ### 一次 Windows 实机同步
 
@@ -46,26 +53,36 @@ python -I -B agent-kit.py doctor
 | 找出本机助手 | discover | 按产品归并证据，区分进程和配置残留 |
 | 看规则和技能缺什么 | doctor | 只读检查，支持指定技能源 |
 | 新建 Windows 工作区 | init | 预览目录和规则 |
-| 同步公共约定与技能 | sync | 指定来源和目标后预演 |
+| 同步公共约定与技能 | sync | 选目标后预演。指定来源才补齐其他技能 |
 | 搬运普通资料 | migrate | 只复制明确选中的文件，保留原件 |
 | 检查同步结果 | verify | 比较公共块、两个入口和技能缺项，可查进程与备份清单 |
 
 ### 让两套助手拥有同一套工作习惯
 
-假设已发现 Claude 和 Codex。先用 Claude 的顶层技能目录作为来源，检查计划。换成自己的标识即可。
+**只想统一工作方法，先用这一组命令。** 假设已发现 Codex 和 Claude Code。第一条只预演，第二条写入并备份，第三条复验。请换成自己有权限的新备份目录。首次使用可以只运行第一条。
 
 ```powershell
-python -I -B agent-kit.py sync --source claude --targets codex claude
+python -I -B agent-kit.py sync --targets codex claude
+python -I -B agent-kit.py sync --targets codex claude --apply --backup "D:\AgentBackups\rules-01"
+python -I -B agent-kit.py verify --targets codex claude --manifest "D:\AgentBackups\rules-01"
+```
+
+不加 `--source` 时，只更新公共规则块、`find-skills` 和 `agent-workspace-kit` 两个入口。两个入口的现有正文会先备份再替换。其他本地技能保持原样。仓库不附带示例电脑上的个人技能库。
+
+**还想补齐技能时**，明确指定来源。以下示例从 Claude 的技能目录补缺，并排除名为 `local-notes` 的本地技能。请替换成真实的顶层目录名。可以重复使用 `--exclude-skill`，每次预演、应用和复验都带上相同的排除项。指定来源却省略排除项时，会考虑来源中所有符合条件的技能。
+
+```powershell
+python -I -B agent-kit.py sync --source claude --targets codex claude --exclude-skill local-notes
 ```
 
 核对输出路径、已有文件和技能来源。确认后才加写入参数。备份位置应为独立的新目录。
 
 ```powershell
-python -I -B agent-kit.py sync --source claude --targets codex claude --apply --backup "D:\AgentBackups\first-run"
-python -I -B agent-kit.py verify --source claude --targets codex claude --manifest "D:\AgentBackups\first-run"
+python -I -B agent-kit.py sync --source claude --targets codex claude --exclude-skill local-notes --apply --backup "D:\AgentBackups\first-run"
+python -I -B agent-kit.py verify --source claude --targets codex claude --exclude-skill local-notes --manifest "D:\AgentBackups\first-run"
 ```
 
-同步支持 Codex、Claude、Kimi、OpenCode 和 DSH。工具保留各自规则，在末尾管理同一段 [公共约定](CORE.md)，统一 [find-skills](FIND.md) 与 [agent-workspace-kit](SKILL.md) 两个入口，补齐其他缺少的技能。它不覆盖其他同名技能、不改密钥或 MCP 配置、不重启客户端。请用新会话验证实际加载情况。
+同步支持 Codex、Claude、Kimi、OpenCode 和 DSH。ZCode 目前仅支持只读发现。Codex 优先使用配置目录下非空的 `AGENTS.override.md`。工具保留各自规则，在末尾管理同一段 [公共约定](CORE.md)，统一 [find-skills](FIND.md) 与 [agent-workspace-kit](SKILL.md) 两个入口，补齐其他缺少的技能。它不覆盖其他同名技能、不改密钥或 MCP 配置、不重启客户端。请用新会话验证实际加载情况。
 
 **[查看五助手示例、发现范围、权限检查、迁移与恢复步骤](FLEET.md)**
 
@@ -73,7 +90,7 @@ python -I -B agent-kit.py verify --source claude --targets codex claude --manife
 
 把下面这段放在任务前面，然后告诉助手你要做什么。
 
-> 先核对当前可用的技能和工具。有 `find-skills` 就用它核对本地清单，没有就检查你实际可用的能力。再读现有材料和测试，用一句话告诉我改进方向与要保留的行为。只改我指定的范围，结束后给出实际变动、验证证据和未验证项。看不到的内容不要猜。
+> 先核对当前可用的技能和工具。有 `find-skills` 就用它核对本地清单，没有就检查你实际可用的能力。再读现有材料和测试，用一句话告诉我改进方向与要保留的行为。能并行且有收益时，按需主动分派子代理，各层合计并发不超过 128 个，遵守平台更低的上限和原授权，由主代理整合验证。只改我指定的范围，结束后给出实际变动、验证证据和未验证项。看不到的内容不要猜。
 
 例如，你想让助手改善一个已有项目的首次使用体验。一个合适的开场是：
 

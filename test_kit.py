@@ -20,6 +20,7 @@ class Tests(unittest.TestCase):
         kit.setup(self.root, True)
         self.assertTrue(kit.audit(self.root))
         rules = self.root / "AGENTS.md"
+        self.assertIn("128", rules.read_text(encoding="utf8"))
         rules.write_text("custom", encoding="utf8")
         kit.setup(self.root, True)
         self.assertEqual(rules.read_text(encoding="utf8"), "custom")

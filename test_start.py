@@ -18,6 +18,7 @@ class Start(unittest.TestCase):
             (root / "tests").mkdir()
             (root / "tests" / "test_math.py").touch()
             (root / "README.md").touch()
+            (root / "AGENTS.override.md").touch()
             result = subprocess.run([sys.executable, "-I", "-B", str(folder / "agent.py"),
                                      str(root), "--start", "--json"], capture_output=True,
                                     encoding="utf8")
@@ -26,6 +27,8 @@ class Start(unittest.TestCase):
             self.assertEqual(data["skills"], [".agents/skills/draw", ".agents/skills/review"])
             self.assertEqual(data["test_candidates"], 1)
             self.assertIn("README.md", data["evidence"])
+            self.assertIn("AGENTS.override.md", data["rules"])
+            self.assertIn("128", data["prompt"])
             self.assertNotIn("DO_NOT_ECHO", result.stdout)
             self.assertEqual(data["metadata"], data["files"])
 
