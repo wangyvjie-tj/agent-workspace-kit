@@ -49,6 +49,73 @@ class Commands(unittest.TestCase):
             run("verify", *opts, "--manifest", backup)
             self.assertIn("Files 0 ", run("sync", *opts))
 
+    def test_refresh_selected_only(self):
+        api = runpy.run_path(str(Path(__file__).with_name("agent-kit.py")))
+        main = api["main"]
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as folder:
+            root = Path(folder)
+            src, dst = root / "from", root / "to"
+            for d in (src, dst):
+                (d / "skills/example").mkdir(parents=True)
+                (d / "skills/example/SKILL.md").write_bytes(b"old")
+            (src / "skills/example/SKILL.md").write_bytes(b"new")
+            (src / "skills/example/helper.py").touch()
+            (src / "AGENTS.md").write_bytes(
+                b"source only\n<!-- local-docs:begin -->\nshared\n<!-- local-docs:end -->")
+            rule = dst / "CLAUDE.md"
+            rule.write_bytes(b"local\r\n")
+            found = {name: {"rule": str(path), "skills": str(path.parent / "skills")}
+                     for name, path in [("codex", src / "AGENTS.md"), ("claude", rule)]}
+
+            def run(*args):
+                argv = ["agent-kit.py", "refresh", "--source", "codex", "--targets", "claude",
+                        "--skill", "example", "--block", "local-docs", *args]
+                out = StringIO()
+                with patch.dict(main.__globals__, discover=lambda: found), patch.object(sys, "argv", argv):
+                    with redirect_stdout(out):
+                        self.assertEqual(main(), 0)
+                return out.getvalue()
+
+            self.assertIn("Files 2 ", run())
+            self.assertEqual(rule.read_bytes(), b"local\r\n")
+            self.assertIn("Verified writes 2", run("--apply", "--backup", str(root / "backup")))
+            self.assertEqual(api["verify_manifest"](root / "backup"), 2)
+            self.assertTrue(rule.read_bytes().startswith(b"local\r\n"))
+            self.assertIn(b"shared", rule.read_bytes())
+            self.assertNotIn(b"source only", rule.read_bytes())
+            self.assertEqual((dst / "skills/example/SKILL.md").read_bytes(), b"new")
+            self.assertFalse((dst / "skills/example/helper.py").exists())
+            self.assertFalse((dst / "skills/find-skills").exists())
+            self.assertIn("Files 0 ", run())
+            for key in ("unknown", "../example", ".system", "x/y"):
+                with self.assertRaises(ValueError):
+                    run("--skill", key)
+            rule.write_bytes(b"<!-- local-docs:begin -->")
+            with self.assertRaises(ValueError):
+                run()
+
+    def test_refresh_block_boundaries(self):
+        block = runpy.run_path(str(Path(__file__).with_name("agent-kit.py")))["refresh_block"]
+        src = b"<!-- notes:begin -->new<!-- notes:end -->"
+        old = b"one\n<!-- notes:begin -->old<!-- notes:end -->\ntwo"
+        self.assertEqual(block(src, old, "notes"), b"one\n" + src + b"\ntwo")
+        for bad in (b"", src + src, b"<!-- notes:end --><!-- notes:begin -->"):
+            with self.assertRaises(ValueError):
+                block(bad, old, "notes")
+
+    def test_refresh_rejects_nested_and_unbalanced_blocks(self):
+        block = runpy.run_path(str(Path(__file__).with_name("agent-kit.py")))["refresh_block"]
+        src = b"<!-- notes:begin -->new<!-- notes:end -->"
+        other = b"<!-- other:begin -->keep<!-- other:end -->"
+        self.assertEqual(block(src, other, "notes"), other + b"\n\n" + src + b"\n")
+        for bad in (b"<!-- outer:begin -->" + src + b"<!-- outer:end -->",
+                    b"<!-- outer:begin -->orphan", b"<!-- outer:end -->",
+                    b"<!-- outer:begin --><!-- wrong:end -->"):
+            with self.subTest(target=bad), self.assertRaises(ValueError):
+                block(src, bad, "notes")
+            with self.subTest(source=bad), self.assertRaises(ValueError):
+                block(bad if src in bad else src + bad, b"", "notes")
+
     def test_migration_standalone(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as folder:
             root = Path(folder)

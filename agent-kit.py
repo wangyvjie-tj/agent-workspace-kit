@@ -277,6 +277,77 @@ def plan(clients, source=None, exclude=()):
     return changes
 
 
+def refresh_block(source, target, key):
+    """Copy one named rule block while preserving the surrounding client rules."""
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", key):
+        raise ValueError("Invalid rule block name")
+    def sections(data):
+        data.decode("utf-8-sig")
+        spans = {}
+        active = None
+        for marker in re.finditer(rb"<!-- ([\w-]+):(begin|end) -->", data):
+            name, side = marker.groups()
+            if side == b"begin":
+                if active is not None or name in spans:
+                    raise ValueError("Nested or duplicate rule block")
+                active = name
+                start = marker.start()
+            else:
+                if name != active:
+                    raise ValueError("Unmatched rule block end")
+                spans[name] = (start, marker.end())
+                active = None
+        if active is not None:
+            raise ValueError("Unclosed rule block")
+        return spans
+
+    name = key.encode()
+    source_spans = sections(source)
+    if name not in source_spans:
+        raise ValueError("Missing source rule block")
+    i, j = source_spans[name]
+    block = source[i:j]
+    target_spans = sections(target)
+    if name not in target_spans:
+        return target + (b"\n\n" if target else b"") + block + b"\n"
+    i, j = target_spans[name]
+    return target[:i] + block + target[j:]
+
+
+def refresh(clients, source, source_rule, names, blocks):
+    """Refresh only explicitly selected, existing entries. No bundled templates."""
+    if not names and not blocks:
+        raise ValueError("Specify --skill or --block")
+    changes = {}
+    if blocks:
+        safe(source_rule)
+        rules = source_rule.read_bytes()
+    for rule, folder in clients.values():
+        if names and source == folder:
+            raise ValueError("Source and target skills must differ")
+        for name in names:
+            if not re.fullmatch(r"[\w-][\w.-]*", name) or name.endswith("."):
+                raise ValueError("Expected a single top-level skill name")
+            src, dst = (root / name / "SKILL.md" for root in (source, folder))
+            safe(src)
+            safe(dst, True)
+            if not src.is_file() or not dst.is_file():
+                raise ValueError("Refresh requires an existing skill on both sides")
+            data = src.read_bytes()
+            if not data.decode("utf-8-sig").strip():
+                raise ValueError("Refusing empty skill")
+            add(changes, dst, data)
+        if blocks:
+            safe(rule, True)
+            if rule == source_rule:
+                raise ValueError("Source and target rules must differ")
+            data = rule.read_bytes() if rule.exists() else b""
+            for key in blocks:
+                data = refresh_block(rules, data, key)
+            add(changes, rule, data)
+    return changes
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -376,8 +447,15 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="action", required=True)
     commands.add_parser("discover")
-    for name in ("doctor", "verify", "sync", "init", "migrate"):
+    for name in ("doctor", "verify", "sync", "refresh", "init", "migrate"):
         cmd = commands.add_parser(name)
+        if name == "refresh":
+            cmd.add_argument("--source", choices=sorted(SUPPORTED), required=True)
+            cmd.add_argument("--targets", nargs="+", choices=sorted(SUPPORTED), required=True)
+            cmd.add_argument("--skill", action="append", default=[], metavar="NAME",
+                             help="refresh an existing SKILL.md by exact folder name (repeatable)")
+            cmd.add_argument("--block", action="append", default=[], metavar="KEY",
+                             help="copy only a named rule block (repeatable)")
         if name in ("doctor", "verify", "sync"):
             cmd.add_argument("--targets", nargs="+", choices=sorted(SUPPORTED),
                              required=name == "sync")
@@ -390,9 +468,9 @@ def main():
             cmd.add_argument("--manifest-only", type=Path, help="verify file hashes without client discovery")
             cmd.add_argument("--running", action="store_true",
                              help="also require matching process names on Windows")
-        if name in ("sync", "migrate", "init"):
+        if name in ("sync", "refresh", "migrate", "init"):
             cmd.add_argument("--apply", action="store_true")
-        if name in ("sync", "migrate"):
+        if name in ("sync", "refresh", "migrate"):
             cmd.add_argument("--backup", type=Path)
         if name == "init":
             cmd.add_argument("root", type=Path)
@@ -453,7 +531,12 @@ def main():
         protected = [folder for _, folder in clients.values()]
         if source:
             protected.append(source)
-        changes = plan(clients, source, args.exclude_skill)
+        if args.action == "refresh":
+            source_rule = Path(found[args.source]["rule"])
+            protected.extend([source_rule.parent, *(rule.parent for rule, _ in clients.values())])
+            changes = refresh(clients, source, source_rule, args.skill, args.block)
+        else:
+            changes = plan(clients, source, args.exclude_skill)
     if args.action == "sync":
         for name, (rule, folder) in clients.items():
             print(name, "new skills", sorted({p.relative_to(folder).parts[0] for p, (old, _) in changes.items()

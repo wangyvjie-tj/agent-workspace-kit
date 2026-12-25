@@ -81,6 +81,20 @@ python -I -B agent-kit.py sync --source claude --targets codex --exclude-skill l
 - 不复制账号、API 配置或整个客户端目录。过滤若干已知凭据文件、缓存及私钥模式，无法保证识别所有敏感信息。不要将含私密数据的目录当作技能源。预演会读取待复制文件内容，大型技能包需占用相应内存。
 - 只支持本地可信目录。Windows 拒绝向 C 盘写入。受管内容下遇到链接、硬链接或特殊文件会停止。不要在不可信进程可并发改动的目录执行。
 
+### 有选择地更新已有技能和知识库入口
+
+`sync` 默认保留多数同名技能。若已对照两个版本，想用来源的新版替换指定入口，改用 `refresh`。它只处理显式点名的内容，不自动安装额外技能，也不会套用内置规则模板。没有 `--apply` 时只预演。
+
+```powershell
+python -I -B agent-kit.py refresh --source codex --targets claude --skill example --block local-docs
+python -I -B agent-kit.py refresh --source codex --targets claude --skill example --block local-docs --apply --backup "D:\AgentBackups\selected-01"
+python -I -B agent-kit.py verify --manifest-only "D:\AgentBackups\selected-01"
+```
+
+- `--skill example` 要求两端都存在该顶层目录。按字节替换其中的 `SKILL.md`，包括前置元数据。先检查工具授权、引用文件、宿主专用说明和本地修改。不会同步脚本与其他文件，不会自动做格式转换。
+- `--block local-docs` 从来源规则中取出 `<!-- local-docs:begin -->` 到 `<!-- local-docs:end -->` 的完整段落，更新目标的对应段落，缺少时追加。工具会检查来源和目标中的所有规则标记。重名、嵌套、未闭合或首尾不匹配时停止，不写入文件。知识库只需共享索引入口，目标客户端需要能读取原路径。
+- 两个选项都可重复，也可只用一个。示例名须换成真实名称。按原参数再次预演应显示 `Files 0`。若选中了工具自带的两个入口，请注意后续执行 `sync` 会重新套用仓库模板。使用 `verify --manifest-only` 核对本次写入和备份，不用默认模板判断自定义入口是否正确。
+
 ## 4. 写入与复验
 
 以下沿用五助手全量预演。如果预演时省略了 `--source` 或添加了排除项，应用、复验和再次预演时保持一致。下方备份路径必须是从未使用过的新目录，且位于受管目录之外。重复执行需换一个新名称。

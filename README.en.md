@@ -28,6 +28,18 @@ To also copy missing skills, specify a trusted source. For example, `python -I -
 
 ZCode supports discovery only. Codex prefers a nonempty `AGENTS.override.md` under its configured home. Review the resolved paths and trust the skill source before applying. Sync manages one shared rules section and two skill entries, preserving other same-name skills. The five write adapters cover Codex, Claude, Kimi, OpenCode and DSH. See [multi-agent management](FLEET.md) for explicit writes, backups, verification and recovery. No services are restarted.
 
+## Refresh selected entries
+
+Preview a specific update without reapplying the bundled templates. Replace the example names with an existing skill folder and a named rule block. Either option works on its own, and both can be repeated.
+
+```sh
+python -I -B agent-kit.py refresh --source codex --targets claude --skill example --block local-docs
+```
+
+`--skill` replaces the existing `SKILL.md` including its metadata. Review tool permissions and local changes first. Scripts and support files stay untouched. `--block` copies the section between `<!-- local-docs:begin -->` and `<!-- local-docs:end -->`, appending it if missing. The target needs read access to any referenced library. Duplicate, nested or unbalanced markers stop the update.
+
+To apply, add `--apply --backup NEW_DIRECTORY` with a new absolute path outside the managed folders. Check the result with `python -I -B agent-kit.py verify --manifest-only NEW_DIRECTORY`. Repeating the original preview should show `Files 0`.
+
 ## Copy this into any chat
 
 > Check which skills and tools are available in this session. Use find-skills for local discovery if available. Otherwise use the platform's own list and state any limits. Decide what to run, what to consult and what to leave unused. Read the existing work and its tests or sources. In one sentence, explain the intended improvement and what you will preserve. Delegate independent work when useful and allowed, with at most 128 concurrent subagents across all levels. Respect lower limits, keep permissions unchanged, and integrate and verify the results. Only change the agreed scope. Ask before deleting, installing, sending data or expanding access. Finish with actual changes, evidence, unverified items and recovery steps.
